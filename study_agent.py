@@ -9,6 +9,7 @@ Safe MindTap Study Assistant
 
 import json
 import re
+import sys
 import time
 import requests
 from typing import Dict, List, Optional
@@ -65,33 +66,80 @@ class AgentAction(BaseModel):
     reason:   str           = Field(default="no reason given")
 
 
+# ── Terminal prompt helper ─────────────────────────────────────────────────────
+def ask_for_goal() -> str:
+    """
+    Show a welcome banner and collect the user's goal from the terminal.
+    Supports multi-line input: type END on a blank line to finish.
+    """
+    print()
+    print("╔" + "═" * 58 + "╗")
+    print("║  🤖  MindTap Study Assistant  —  powered by Ollama          ║")
+    print("║  Model : " + MODEL.ljust(48) + "║")
+    print("║  Max steps : " + str(MAX_STEPS).ljust(44) + "║")
+    print("╚" + "═" * 58 + "╝")
+    print()
+    print("  Tell the agent what to do.")
+    print("  • You can type a single sentence  OR  paste multiple lines.")
+    print("  • When done, type  END  on a new line and press Enter.")
+    print("  • Type  EXIT  to quit.")
+    print()
+
+    lines = []
+    print("  Your goal (type END when finished):")
+    while True:
+        try:
+            line = input("  > ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting.")
+            sys.exit(0)
+
+        if line.strip().upper() == "EXIT":
+            print("Goodbye!")
+            sys.exit(0)
+
+        if line.strip().upper() == "END":
+            break
+
+        lines.append(line)
+
+    goal = "\n".join(lines).strip()
+
+    if not goal:
+        print("  No goal entered. Please try again.\n")
+        return ask_for_goal()   # ask again recursively
+
+    print()
+    print(f"  ✔  Goal saved. Starting agent...")
+    print()
+    return goal
+
+
 # ── Agent class ────────────────────────────────────────────────────────────
 class StudyAgent:
     def __init__(self):
-        self.page:       any            = None
-        self.browser:    any            = None
-        self.playwright: any            = None
-        self.messages:   List[Dict]     = []
-        self.step_count: int            = 0
+        self.page:       any        = None
+        self.browser:    any        = None
+        self.playwright: any        = None
+        self.messages:   List[Dict] = []
+        self.step_count: int        = 0
 
     # ─────────────────────────────────────────────────────────────
     def start_browser(self):
-        """Launch a visible Chromium browser."""
         self.playwright = sync_playwright().start()
         self.browser    = self.playwright.chromium.launch(
             headless=False,
             slow_mo=400,
             args=["--start-maximized"]
         )
-        context         = self.browser.new_context(no_viewport=True)
-        self.page       = context.new_page()
+        context      = self.browser.new_context(no_viewport=True)
+        self.page    = context.new_page()
         self.page.set_default_timeout(15_000)
         self.page.on("dialog", lambda d: (print(f"[DIALOG] {d.message}"), d.dismiss()))
         print("[browser] Chromium launched.")
 
     # ─────────────────────────────────────────────────────────────
     def get_page_state(self) -> str:
-        """Capture URL, title, body text, and interactive elements."""
         try:
             self.page.wait_for_load_state("domcontentloaded", timeout=10_000)
         except Exception:
@@ -106,7 +154,6 @@ class StudyAgent:
 
             body_text = self.page.locator("body").inner_text(timeout=8_000)[:2500]
 
-            # Valid CSS only — no != syntax
             elements = self.page.locator(
                 "button, a, input:not([readonly]), textarea, [role=button], [role=link]"
             ).all()
@@ -134,8 +181,6 @@ class StudyAgent:
 
     # ─────────────────────────────────────────────────────────────
     def ask_ollama(self, state: str, user_goal: str) -> AgentAction:
-        """Send page state to Ollama and get next action."""
-        # Keep context window small
         self.messages = self.messages[-8:]
         self.messages.append({
             "role": "user",
@@ -166,10 +211,7 @@ class StudyAgent:
         self.messages.append({"role": "assistant", "content": content})
         print(f"   → Ollama raw: {content[:250]}")
 
-        # Strip markdown code fences if model wrapped JSON in them
         clean = re.sub(r"```(?:json)?", "", content).replace("```", "").strip()
-
-        # Extract first {...} block
         match = re.search(r"\{[^{}]+\}", clean, re.DOTALL)
         if match:
             try:
@@ -177,67 +219,57 @@ class StudyAgent:
                 data.setdefault("reason", "no reason given")
                 return AgentAction(**data)
             except Exception as e:
-                print(f"   → JSON parse error: {e}  raw block: {match.group()[:200]}")
+                print(f"   → JSON parse error: {e}")
 
         return AgentAction(action="stop", reason="Could not parse Ollama response as JSON")
 
     # ─────────────────────────────────────────────────────────────
     def execute_action(self, action: AgentAction) -> str:
-        """Run the action in the browser."""
         try:
-            # ─ goto
             if action.action == "goto":
                 if not action.url:
                     return "ERROR: no URL provided for goto"
                 self.page.goto(action.url, wait_until="domcontentloaded", timeout=20_000)
                 return f"Navigated → {action.url}"
 
-            # ─ click
             elif action.action == "click":
                 sel = (action.selector or "").strip()
                 if not sel:
                     return "ERROR: no selector for click"
-                # 1st try: match by visible text
                 try:
                     loc = self.page.get_by_text(sel, exact=False).first
                     loc.wait_for(state="visible", timeout=4_000)
                     loc.click()
-                    return f"Clicked (text match) '{sel}'"
+                    return f"Clicked (text) '{sel}'"
                 except Exception:
                     pass
-                # 2nd try: CSS selector
                 try:
                     self.page.locator(sel).first.click(timeout=4_000)
                     return f"Clicked (CSS) '{sel}'"
                 except Exception as e:
                     return f"Click failed: {e}"
 
-            # ─ type
             elif action.action == "type":
                 if not action.selector:
                     return "ERROR: no selector for type"
                 self.page.locator(action.selector).fill(action.value or "", timeout=6_000)
                 return f"Typed into '{action.selector}'"
 
-            # ─ scroll
             elif action.action == "scroll":
                 px = int(action.value or 500)
                 self.page.evaluate(f"window.scrollBy(0, {px})")
                 return f"Scrolled {px}px"
 
-            # ─ wait
             elif action.action == "wait":
-                secs = max(0.5, min(float(action.value or 2), 10))  # clamp 0.5–10s
+                secs = max(0.5, min(float(action.value or 2), 10))
                 time.sleep(secs)
                 return f"Waited {secs}s"
 
-            # ─ read
             elif action.action == "read":
                 summary = self.get_page_state()
                 print(f"   [read] {summary[:400]}")
                 return "Page state printed above"
 
-            # ─ stop
             elif action.action == "stop":
                 return "Agent stopped"
 
@@ -251,12 +283,10 @@ class StudyAgent:
 
     # ─────────────────────────────────────────────────────────────
     def needs_takeover(self, state: str) -> bool:
-        """Return True if any hard-stop keyword is found on page."""
         s = state.lower()
         return any(kw in s for kw in TAKEOVER_TRIGGERS)
 
     def pause_for_user(self, reason: str):
-        """Print takeover banner and wait for Enter."""
         print(f"\n{'='*60}")
         print(f"  🛑  USER TAKEOVER  —  {reason}")
         print(f"  👉  Handle it in the browser window, then press Enter here.")
@@ -266,9 +296,7 @@ class StudyAgent:
 
     # ─────────────────────────────────────────────────────────────
     def run(self, goal: str):
-        """Main agent loop."""
-        print(f"\n{🎯} Goal:\n{goal}")
-        print()
+        print(f"🎯 Goal:\n{goal}\n")
         self.start_browser()
 
         try:
@@ -279,65 +307,44 @@ class StudyAgent:
                 print(f"📍 Step {self.step_count + 1}/{MAX_STEPS}   URL: {self.page.url}")
                 print(f"📄 Preview: {state[:250]}...")
 
-                # Hard stop — page has sensitive content
                 if self.needs_takeover(state):
                     self.pause_for_user("Sensitive screen detected on page")
                     self.step_count = 0
                     continue
 
-                # Ask model
                 action = self.ask_ollama(state, goal)
                 print(f"🤖 {action.action.upper()}  →  {action.reason}")
 
-                # Model flagged takeover
                 if action.reason == "USER_TAKEOVER":
                     self.pause_for_user("Model flagged USER_TAKEOVER")
                     continue
 
-                # Normal stop
                 if action.action == "stop":
                     print("🏁 Agent finished.")
                     break
 
-                # Execute
                 result = self.execute_action(action)
                 print(f"✅  {result}")
 
                 self.step_count += 1
-                time.sleep(1.2)  # polite delay between actions
+                time.sleep(1.2)
 
             else:
                 print(f"\n⚠️  Reached MAX_STEPS ({MAX_STEPS}). Stopping.")
 
         except KeyboardInterrupt:
-            print("\n⚠️  Interrupted by user (Ctrl+C).")
+            print("\n⚠️  Interrupted (Ctrl+C).")
         finally:
             print("\n🔒 Shutting down browser...")
-            try:
-                self.browser.close()
-            except Exception:
-                pass
-            try:
-                self.playwright.stop()
-            except Exception:
-                pass
+            try: self.browser.close()
+            except Exception: pass
+            try: self.playwright.stop()
+            except Exception: pass
             print("Done.")
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    goal = ask_for_goal()          # ← ask user at runtime, not in code
     agent = StudyAgent()
-
-    # ─ Edit your goal here ──────────────────────────────────────────────────
-    goal = """
-    1. Go to https://ng.cengage.com
-    2. If a login screen appears, stop immediately for USER_TAKEOVER
-    3. Once logged in, navigate to Module 5 in my MindTap course
-    4. Scroll down to the Learn It section
-    5. Open the SAM Training Module
-    6. Read the instructions for each task out loud in the terminal
-    7. STOP before any quiz, answer input, or submit screen
-    """
-    # ───────────────────────────────────────────────────────────────────
-
     agent.run(goal)
