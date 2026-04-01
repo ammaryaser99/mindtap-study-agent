@@ -1,111 +1,127 @@
-# 🤖 MindTap Study Assistant
+# 🌐 Local AI Browsing Agent
 
-A **local AI browser agent** that helps you navigate Cengage MindTap courses using [Ollama](https://ollama.com) (local LLM) + [Playwright](https://playwright.dev/python/) (browser automation).
+A lightweight, **fully local** AI agent that controls a real browser using your own LLM — no cloud, no API keys, no subscriptions.
 
-> ⚠️ **Important:** This tool is a **navigation assistant only**. It does NOT answer quiz questions or submit assignments. You stay in full control of all graded work.
+Built with **[Ollama](https://ollama.com)** (local LLM) + **[Playwright](https://playwright.dev/python/)** (browser automation) + **Python**.
 
----
-
-## ✨ Features
-
-- 🧭 Navigates to modules and learning sections automatically
-- 📖 Reads and summarizes page content
-- 🛑 Auto-pauses on login, quiz, and submission screens
-- 🔒 Never submits answers or enters credentials
-- 👁️ Runs in a **visible browser** so you see everything
-- 🖥️ 100% local — no API keys needed (uses Ollama)
+> ⚠️ **Safety first:** The agent navigates and reads pages only. It never submits forms, enters passwords, or answers graded questions. You stay in control of anything sensitive.
 
 ---
 
-## 🧰 Requirements
+## ✨ What it does
 
-- Python 3.9+
-- [Ollama](https://ollama.com) installed and running locally
-- A compatible Ollama model (e.g. `llama3.2`)
+- 🌐 Opens a real Chromium browser and navigates to any URL
+- 🤖 Uses a local LLM (via Ollama) to decide the next action
+- 📖 Reads page content and summarizes it in your terminal
+- 🛑 **Auto-pauses** on login, 2FA, quiz, CAPTCHA, and submit screens
+- ⌨️ Asks you for your goal at startup — no code editing needed
+- 🖥️ 100% local — your data never leaves your machine
 
 ---
 
-## 🚀 Setup
+## 🧠 How it works
+
+```
+You type a goal in the terminal
+         ↓
+Agent reads the current page (URL + text + buttons)
+         ↓
+Ollama (local LLM) decides the next action as JSON
+         ↓
+Playwright executes it in the real browser
+         ↓
+Sensitive screen? → PAUSE → You take over
+         ↓
+Repeat until goal is complete or max steps reached
+```
+
+---
+
+## 🧰 Tech Stack
+
+| Tool | Role |
+|---|---|
+| [Ollama](https://ollama.com) | Runs the LLM locally (llama3.2, mistral, gemma, etc.) |
+| [Playwright](https://playwright.dev/python/) | Controls the real Chromium browser |
+| [Pydantic](https://docs.pydantic.dev/) | Validates the agent’s action schema |
+| Python 3.9+ | Glues everything together |
+
+---
+
+## 🚀 Quick Start
 
 ### 1. Clone the repo
-
 ```bash
 git clone https://github.com/ammaryaser99/mindtap-study-agent.git
 cd mindtap-study-agent
 ```
 
-### 2. Create a virtual environment (recommended)
-
-```bash
-python -m venv venv
-source venv/bin/activate        # Mac/Linux
-venv\Scripts\activate           # Windows
-```
-
-### 3. Install dependencies
-
+### 2. Install Python dependencies
 ```bash
 pip install -r requirements.txt
 playwright install chromium
 ```
 
-### 4. Pull your Ollama model
-
+### 3. Pull a model with Ollama
 ```bash
 ollama pull llama3.2
+# or: ollama pull mistral
+# or: ollama pull gemma3
 ```
 
-### 5. Run the agent
-
+### 4. Run the agent
 ```bash
-python study_agent.py
+python agent.py
 ```
+
+The agent will show a banner and ask you what to do — type your goal, then type `END` to start.
 
 ---
 
 ## ⚙️ Configuration
 
-At the top of `study_agent.py`, adjust these settings:
+Edit these lines at the top of `agent.py`:
 
 ```python
-OLLAMA_URL = "http://localhost:11434/api/chat"   # Ollama API endpoint
-MODEL = "llama3.2"                               # Ollama model to use
-MAX_STEPS = 30                                   # Max actions per run
-```
-
-You can also edit the `goal` string at the bottom of the file to describe exactly what course and module to open.
-
----
-
-## 🔄 How It Works
-
-```
-User gives a goal
-       ↓
-Agent reads page state (URL, text, buttons)
-       ↓
-Ollama decides next action (JSON)
-       ↓
-Playwright executes action
-       ↓
-Sensitive screen? → PAUSE → User takes over
-       ↓
-Repeat until done
+OLLAMA_URL   = "http://localhost:11434/api/chat"  # Ollama endpoint
+MODEL        = "llama3.2"                          # Model to use
+MAX_STEPS    = 40                                  # Max actions per run
+ACTION_DELAY = 1.2                                 # Seconds between actions
 ```
 
 ---
 
-## 🛡️ Safety Rules
+## 🗣️ Example goals you can type
 
-The agent is hardcoded to:
+```
+Go to https://news.ycombinator.com and read the top 5 headlines
+END
+```
 
-| Trigger | Behavior |
+```
+Open https://wikipedia.org, search for "Artificial Intelligence",
+and summarize the first paragraph
+END
+```
+
+```
+Go to https://ng.cengage.com
+Navigate to Module 5 in my MindTap course
+Scroll to the Learn It section and read the instructions
+STOP before any quiz or submit screen
+END
+```
+
+---
+
+## 🛡️ Safety Rules (hardcoded)
+
+| Trigger detected on page | Agent behavior |
 |---|---|
-| Login / Password screen | ⛔ Stop and ask you to log in |
-| 2FA / MFA screen | ⛔ Stop and wait for you |
-| Quiz / Test / Assessment | ⛔ Stop — you answer manually |
-| Submit button | ⛔ Ask for your confirmation |
-| Score / Grade screen | ⛔ Read only, no interaction |
+| Login / Password screen | ⛔ Pauses — you log in manually |
+| 2FA / MFA / CAPTCHA | ⛔ Pauses — you handle it |
+| Quiz / Test / Assessment | ⛔ Pauses — you answer |
+| Submit button / form | ⛔ Pauses — you confirm |
 
 ---
 
@@ -113,44 +129,33 @@ The agent is hardcoded to:
 
 ```
 mindtap-study-agent/
-├── study_agent.py       # Main agent script
-├── requirements.txt     # Python dependencies
-├── .gitignore           # Git ignored files
-└── README.md            # This file
+├── agent.py           ← main agent (renamed & improved)
+├── study_agent.py     ← legacy version (kept for reference)
+├── requirements.txt
+├── .gitignore
+└── README.md
 ```
-
----
-
-## 🧠 Tech Stack
-
-| Tool | Role |
-|---|---|
-| [Ollama](https://ollama.com) | Local LLM for decision-making |
-| [Playwright](https://playwright.dev/python/) | Browser automation |
-| [Pydantic](https://docs.pydantic.dev/) | Action schema validation |
-| Python 3.9+ | Language |
 
 ---
 
 ## 🤝 Contributing
 
-Pull requests are welcome! If you want to add:
-- Vision support (screenshots to LLM)
-- More action types
-- MindTap-specific navigation helpers
-- Better JSON parsing
-
-Feel free to open an issue or PR.
+Pull requests are welcome! Ideas for improvement:
+- Screenshot / vision support
+- Better element detection
+- Task history and memory
+- Web UI instead of terminal
+- Support for more Ollama models
 
 ---
 
 ## 📄 License
 
-MIT License — free to use, modify, and share.
+MIT — free to use, modify, and share.
 
 ---
 
 ## 👤 Author
 
-**Ammar Yaser Mahmoud** — Data Scientist & AI Engineer  
-[GitHub](https://github.com/ammaryaser99)
+**Ammar Yaser Mahmoud** — AI Engineer & Data Scientist
+[GitHub](https://github.com/ammaryaser99) · [LinkedIn](https://linkedin.com/in/ammaryaser99)
